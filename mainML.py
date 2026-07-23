@@ -10,7 +10,7 @@ from sklearn.ensemble import RandomForestRegressor
 # ==========================================
 # STEP 1: REAL DATA INGESTION & CLEANING
 # ==========================================
-def load_and_clean_flight_data(file_path="flight_fares.csv"):
+def load_and_clean_flight_data(file_path=r"C:\Users\KAMATCHI\OneDrive\Desktop\Coding\ML Project\Clean_Dataset.csv"):
     """
     Ingests historical Indian domestic flight fare dataset 
     (Kaggle/Expedia CSV format)
@@ -58,44 +58,48 @@ print("✅ Step 1 Complete: Processed", len(raw_df), "cleaned records.")
 def engineer_features(df):
     df_feat = df.copy()
     
-    # 1. Route key creation
-    df_feat['route'] = df_feat['source'] + '-' + df_feat['destination']
+    # 1. Route key creation (using source_city and destination_city)
+    if 'source_city' in df_feat.columns and 'destination_city' in df_feat.columns:
+        df_feat['route'] = df_feat['source_city'] + '-' + df_feat['destination_city']
+    elif 'source' in df_feat.columns and 'destination' in df_feat.columns:
+        df_feat['route'] = df_feat['source'] + '-' + df_feat['destination']
     
-    # 2. Time of day categorization (Peak vs Off-peak)
-    def categorize_dep(hour):
-        if 6 <= hour < 12:
-            return 'Morning_Peak'
-        elif 12 <= hour < 17:
-            return 'Afternoon'
-        elif 17 <= hour < 21:
-            return 'Evening_Peak'
-        else:
-            return 'Night'
-            
-    df_feat['time_of_day'] = df_feat['dep_hour'].apply(categorize_dep)
+    # 2. Time of day categorization (from departure_time or dep_time)
+    # Clean_Dataset.csv already has 'departure_time' (Early_Morning, Morning, Afternoon, Evening, Night, Late_Night)
+    if 'departure_time' in df_feat.columns:
+        df_feat['time_of_day'] = df_feat['departure_time']
+    elif 'dep_hour' in df_feat.columns:
+        def categorize_dep(hour):
+            if 6 <= hour < 12: return 'Morning_Peak'
+            elif 12 <= hour < 17: return 'Afternoon'
+            elif 17 <= hour < 21: return 'Evening_Peak'
+            else: return 'Night'
+        df_feat['time_of_day'] = df_feat['dep_hour'].apply(categorize_dep)
     
-    # 3. Weekend indicator signal
-    df_feat['is_weekend'] = df_feat['day_of_week'].apply(lambda x: 1 if x >= 5 else 0)
-    
-    # 4. Lead time decay signal (Non-linear surge factor)
-    df_feat['lead_time_urgency'] = 1 / (df_feat['days_left'] + 1)
-    
-    return df_feat.drop(columns=['source', 'destination', 'dep_hour'])
+    # 3. Lead time urgency signal (Non-linear surge factor)
+    if 'days_left' in df_feat.columns:
+        df_feat['lead_time_urgency'] = 1 / (df_feat['days_left'] + 1)
+        
+    return df_feat
 
 # Executing Step 2
 engineered_df = engineer_features(raw_df)
-print("✅ Step 2 Complete: Features engineered ->", list(engineered_df.columns))
+print("✅ Step 2 Complete: Features engineered successfully!")
 
 
 # ==========================================
 # STEP 3: BASELINE MODELING & BENCHMARK
 # ==========================================
-# Feature / Target Separation
-X = engineered_df.drop(columns=['price'])
-y = engineered_df['price']
+# Defining columns that match Clean_Dataset.csv
+categorical_cols = ['route', 'airline', 'time_of_day', 'class']
+numerical_cols = ['days_left', 'lead_time_urgency']
 
-categorical_cols = ['route', 'carrier', 'time_of_day']
-numerical_cols = ['day_of_week', 'days_left', 'is_weekend', 'lead_time_urgency']
+# Filter only columns present in the dataset
+categorical_cols = [c for c in categorical_cols if c in engineered_df.columns]
+numerical_cols = [c for c in numerical_cols if c in engineered_df.columns]
+
+X = engineered_df[categorical_cols + numerical_cols]
+y = engineered_df['price']
 
 # Categorical Preprocessor (OneHotEncoder)
 preprocessor = ColumnTransformer(
@@ -105,7 +109,7 @@ preprocessor = ColumnTransformer(
     ]
 )
 
-# Train/Test Split (Time/Order Aware Split)
+# Train/Test Split
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 
 # Model 1: Baseline Linear Regression
@@ -121,7 +125,7 @@ lr_r2 = r2_score(y_test, lr_preds)
 # Model 2: Initial Tree Model (Random Forest Benchmark)
 rf_pipeline = Pipeline(steps=[
     ('preprocessor', preprocessor),
-    ('regressor', RandomForestRegressor(n_estimators=100, random_state=42))
+    ('regressor', RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=-1))
 ])
 rf_pipeline.fit(X_train, y_train)
 rf_preds = rf_pipeline.predict(X_test)
